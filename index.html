@@ -116,9 +116,23 @@ ol.help{margin:0;padding-left:20px;font-size:14px;display:grid;gap:6px}
 .iv-text{margin:0;font-size:17px;line-height:1.55}
 .iv-en{color:var(--en)}
 .iv-nb{font-size:18px}
-.iv-text span{border-radius:4px;padding:1px 1px;cursor:pointer;transition:background .2s}
-.iv-text span.cur{background:var(--sea-soft);box-shadow:0 0 0 2px var(--sea-soft)}
+.iv-text span{border-radius:4px;padding:1px 1px;cursor:pointer;transition:background-color .2s;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+  background-image:linear-gradient(rgba(194,65,45,.28),rgba(194,65,45,.28));background-repeat:no-repeat;background-size:0% 100%;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.iv-text span.cur{background-color:var(--sea-soft);box-shadow:0 0 0 2px var(--sea-soft)}
 .iv-nb span.cur{color:var(--fg);font-weight:700}
+.iv-text span.holding{background-size:100% 100%;transition:background-size 3s linear}
+.iv-text span.bm{text-decoration:underline;text-decoration-color:var(--accent);text-decoration-thickness:2px;text-underline-offset:4px}
+.bm-list{list-style:none;margin:0;padding:0;display:grid}
+.bm-item{display:grid;grid-template-columns:1fr auto;gap:4px 8px;align-items:start;padding:9px 6px;border-top:1px solid var(--line);border-radius:8px;cursor:pointer}
+.bm-item:first-child{border-top:0}
+.bm-item.cur{background:var(--sea-soft)}
+.bm-txt{display:grid;gap:2px}
+.bm-q{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.bm-en{font-size:14px;color:var(--en);line-height:1.35}
+.bm-no{font-size:16px;line-height:1.4}
+.bm-item.cur .bm-no{font-weight:700}
+.bm-x{border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:999px;width:30px;height:30px;font-size:17px;line-height:1;cursor:pointer;padding:0}
+.iv-toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:999px;font-size:15px;z-index:50;box-shadow:0 4px 14px rgba(0,0,0,.2)}
 .codebox{display:flex;justify-content:center;padding-top:26px}
 .codebox input{width:5.5em;text-align:center;font:inherit;font-size:14px;letter-spacing:.3em;padding:5px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--muted);opacity:.45}
 .codebox input:focus{opacity:1}
@@ -283,12 +297,22 @@ ol.help{margin:0;padding-left:20px;font-size:14px;display:grid;gap:6px}
       </div>
       <div class="row"><label for="ivRate">Speed <span id="ivRateV"></span></label><input id="ivRate" type="range" min="0.5" max="1.3" step="0.05" value="0.9"></div>
       <label class="check"><input type="checkbox" id="ivTwice"> Read each sentence twice</label>
-      <p class="note">Tap any Norwegian sentence to hear it from there.</p>
+      <p class="note">Tap a sentence to hear it. Hold it for 3 seconds to bookmark it (hold again to remove).</p>
+    </section>
+    <section class="card" id="bmCard" aria-live="polite">
+      <div class="stage" id="bmStage" data-s="idle"><span class="dot"></span><span id="bmStageTxt">Bookmarks</span><span class="topic" id="bmCount"></span></div>
+      <p class="note" id="bmEmpty">No bookmarks yet. Open a question and hold a sentence for 3 seconds to add it here.</p>
+      <div class="controls" id="bmControls" hidden>
+        <button class="btn" id="bmRestart" aria-label="Play bookmarks from the start"><svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button>
+        <button class="btn play" id="bmPlay" aria-label="Play bookmarks"><svg viewBox="0 0 24 24" id="bmPlayIcon"><path d="M8 5v14l11-7z"/></svg></button>
+      </div>
+      <ol class="bm-list" id="bmList"></ol>
     </section>
     <section class="card">
       <div class="stage"><span>Questions</span><span class="topic" id="ivCount"></span></div>
       <ol class="iv-list" id="ivList"></ol>
     </section>
+    <div class="iv-toast" id="ivToast" hidden></div>
   </div>
 
   <details id="dHelp">
@@ -847,6 +871,7 @@ function ivInit(){
   $('#ivRate').value = cfg.rNb; $('#ivRateV').textContent = (+cfg.rNb).toFixed(2) + '×';
   $('#ivTwice').checked = ivCfg.twice;
   if (ivQ >= 0 && ivQ < d.length) ivShow(ivQ, false); else $('#ivCard').hidden = true;
+  bmRender();
 }
 function ivShow(x, autoplay){
   const d = ivData(); if (!d.length) return;
@@ -859,6 +884,7 @@ function ivShow(x, autoplay){
   $('#ivEn').innerHTML = q.s.map((p, k) => `<span data-k="${k}">${esc(p[1])}</span>`).join(' ');
   $('#ivNb').innerHTML = q.s.map((p, k) => `<span data-k="${k}">${esc(p[0])}</span>`).join(' ');
   document.querySelectorAll('.iv-item').forEach(b => b.setAttribute('aria-current', +b.dataset.x === ivQ));
+  ivMarkBm();
   ivStage('idle', 'Tap play');
   if (autoplay) ivStart(0);
 }
@@ -875,14 +901,15 @@ function ivSetPlaying(p){
   if (p) lock(); else if (!playing && !recording) unlock();
 }
 function ivStop(){
-  if (!ivPlaying) return;
-  ivRun++; ivSetPlaying(false); if (synth) synth.cancel();
-  ivStage('idle', 'Paused');
+  if (!ivPlaying && !bmPlaying) return;
+  ivRun++; if (synth) synth.cancel();
+  if (ivPlaying){ ivSetPlaying(false); ivStage('idle', 'Paused'); }
+  if (bmPlaying){ bmSetPlaying(false); bmStage('idle', 'Bookmarks · paused'); }
 }
 async function ivStart(fromK){
   const d = ivData(); if (ivQ < 0) return;
   const q = d[ivQ];
-  if (synth) synth.cancel();
+  ivStop();
   const my = ++ivRun; ivSetPlaying(true);
   const alive = () => ivPlaying && my === ivRun;
   for (let k = Math.max(0, fromK); k < q.s.length; k++){
@@ -902,8 +929,126 @@ $('#ivPlay').onclick = () => { if (ivPlaying) ivStop(); else ivStart(ivK); };
 $('#ivRestart').onclick = () => ivStart(0);
 $('#ivPrev').onclick = () => ivShow(ivQ - 1, true);
 $('#ivNext').onclick = () => ivShow(ivQ + 1, true);
-$('#ivNb').onclick = e => { const sp = e.target.closest('span[data-k]'); if (sp) ivStart(+sp.dataset.k); };
-$('#ivEn').onclick = e => { const sp = e.target.closest('span[data-k]'); if (sp) ivStart(+sp.dataset.k); };
+// one sentence: tap to hear it
+async function ivSay(k){
+  const q = ivData()[ivQ]; if (!q || !q.s[k]) return;
+  ivStop();
+  const my = ++ivRun; ivSetPlaying(true); ivK = k; ivMark(k);
+  ivStage('nb', 'Norsk · sentence ' + (k + 1) + ' of ' + q.s.length);
+  await speak(q.s[k][0], 'nb', cfg.rNb);
+  if (my !== ivRun) return;
+  ivSetPlaying(false); ivMark(-1); ivStage('idle', 'Tap play for the whole answer');
+}
+
+// ---------- bookmarks (own list, separate from the other favourites)
+let bms = store.get('ivBm', []);                 // [{q, no, en, t}]
+let bmPlaying = false, bmK = 0;
+const bmIdx = (qid, no) => bms.findIndex(b => b.q === qid && b.no === no);
+function toast(t){
+  const el = $('#ivToast'); el.textContent = t; el.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, 1600);
+}
+function ivMarkBm(){
+  const q = ivData()[ivQ]; if (!q) return;
+  document.querySelectorAll('#ivEn span, #ivNb span').forEach(sp => {
+    const p = q.s[+sp.dataset.k]; sp.classList.toggle('bm', !!p && bmIdx(q.id, p[0]) >= 0);
+  });
+}
+function bmToggle(k){
+  const q = ivData()[ivQ]; const p = q && q.s[k]; if (!p) return;
+  const i = bmIdx(q.id, p[0]);
+  if (i >= 0){ bms.splice(i, 1); toast('Removed from bookmarks'); }
+  else { bms.push({q: q.id, no: p[0], en: p[1], t: Date.now()}); toast('Bookmarked'); }
+  store.set('ivBm', bms);
+  try{ navigator.vibrate && navigator.vibrate(40); }catch(e){}
+  ivMarkBm(); bmRender();
+}
+function bmSorted(){
+  // interview order: question, then the sentence's place in the answer (new ones last)
+  const d = ivData(), qi = {}; d.forEach((q, x) => qi[q.id] = x);
+  const pos = b => { const q = d[qi[b.q]]; const k = q ? q.s.findIndex(p => p[0] === b.no) : -1; return k < 0 ? 999 : k; };
+  return bms.slice().sort((a, b) => ((qi[a.q] ?? 999) - (qi[b.q] ?? 999)) || (pos(a) - pos(b)) || (a.t - b.t));
+}
+let bmView = [];
+function bmRender(){
+  if (bmPlaying) return;  // keep the list steady while it plays
+  bmView = bmSorted();
+  $('#bmCount').textContent = bmView.length ? bmView.length + (bmView.length === 1 ? ' sentence' : ' sentences') : '';
+  $('#bmEmpty').hidden = !!bmView.length; $('#bmControls').hidden = !bmView.length;
+  $('#bmList').innerHTML = bmView.map((b, i) => `<li class="bm-item" data-i="${i}"><div class="bm-txt"><span class="bm-q">${esc(b.q.replace('Q', ''))}</span><span class="bm-en">${esc(b.en)}</span><span class="bm-no">${esc(b.no)}</span></div><button class="bm-x" data-x="${i}" aria-label="Remove bookmark">×</button></li>`).join('');
+  if (!bmView.length) bmStage('idle', 'Bookmarks');
+}
+function bmStage(s, txt){ $('#bmStage').dataset.s = s; $('#bmStageTxt').textContent = txt; }
+function bmSetPlaying(p){
+  bmPlaying = p;
+  $('#bmPlayIcon').innerHTML = p ? '<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>' : '<path d="M8 5v14l11-7z"/>';
+  $('#bmPlay').setAttribute('aria-label', p ? 'Pause bookmarks' : 'Play bookmarks');
+  if (p) lock(); else if (!playing && !recording && !ivPlaying) unlock();
+}
+function bmMark(i){
+  document.querySelectorAll('.bm-item').forEach(li => li.classList.toggle('cur', +li.dataset.i === i));
+  const el = document.querySelector(`.bm-item[data-i="${i}"]`);
+  if (el){ const r = el.getBoundingClientRect(); if (r.top < 0 || r.bottom > window.innerHeight) el.scrollIntoView({block:'center', behavior:'smooth'}); }
+}
+async function bmStart(from, onlyOne){
+  if (!bmView.length) return;
+  ivStop();
+  const my = ++ivRun; bmSetPlaying(true);
+  const alive = () => bmPlaying && my === ivRun;
+  const end = onlyOne ? from + 1 : bmView.length;
+  for (let i = Math.max(0, from); i < end && i < bmView.length; i++){
+    bmK = i; bmMark(i); bmStage('nb', 'Norsk · bookmark ' + (i + 1) + ' of ' + bmView.length);
+    await speak(bmView[i].no, 'nb', cfg.rNb); if (!alive()) return;
+    if (ivCfg.twice && !onlyOne){ await wait(700); if (!alive()) return; await speak(bmView[i].no, 'nb', cfg.rNb); if (!alive()) return; }
+    await wait(600); if (!alive()) return;
+  }
+  if (!onlyOne) bmK = 0;
+  bmSetPlaying(false); bmMark(-1);
+  bmStage('idle', onlyOne ? 'Bookmarks' : 'Done – play again');
+  bmRender();
+}
+$('#bmPlay').onclick = () => { if (bmPlaying) ivStop(); else bmStart(bmK, false); };
+$('#bmRestart').onclick = () => { bmK = 0; bmStart(0, false); };
+$('#bmList').onclick = e => {
+  const x = e.target.closest('.bm-x');
+  if (x){
+    const b = bmView[+x.dataset.x]; if (!b) return;
+    if (bmPlaying) ivStop();
+    const i = bmIdx(b.q, b.no); if (i >= 0) bms.splice(i, 1);
+    store.set('ivBm', bms); bmK = 0; bmRender(); ivMarkBm(); toast('Removed from bookmarks');
+    return;
+  }
+  const li = e.target.closest('.bm-item'); if (li) bmStart(+li.dataset.i, true);
+};
+
+// ---------- tap = hear the sentence, hold 3 s = bookmark it
+let hold = null;
+function holdEls(k){ return document.querySelectorAll(`#ivEn span[data-k="${k}"], #ivNb span[data-k="${k}"]`); }
+function holdCancel(){ if (!hold) return; clearTimeout(hold.t); hold.els.forEach(x => x.classList.remove('holding')); }
+function holdDown(e){
+  const sp = e.target.closest('span[data-k]'); if (!sp) return;
+  if (e.button !== undefined && e.button !== 0) return;
+  holdCancel();
+  const k = +sp.dataset.k, els = holdEls(k);
+  els.forEach(x => x.classList.add('holding'));
+  const h = {k, x: e.clientX, y: e.clientY, t0: Date.now(), done: false, els};
+  h.t = setTimeout(() => { h.done = true; els.forEach(x => x.classList.remove('holding')); bmToggle(k); }, 3000);
+  hold = h;
+}
+function holdMove(e){ if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 12){ holdCancel(); hold = null; } }
+function holdUp(){
+  if (!hold) return;
+  const h = hold; holdCancel(); hold = null;
+  if (!h.done && Date.now() - h.t0 < 800) ivSay(h.k);
+}
+['#ivEn', '#ivNb'].forEach(sel => {
+  const el = $(sel);
+  el.addEventListener('pointerdown', holdDown);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+});
+document.addEventListener('pointermove', holdMove);
+document.addEventListener('pointerup', holdUp);
+document.addEventListener('pointercancel', () => { holdCancel(); hold = null; });
 $('#ivRate').oninput = e => { cfg.rNb = +e.target.value; $('#ivRateV').textContent = cfg.rNb.toFixed(2) + '×'; $('#rNb').value = cfg.rNb; labels(); saveCfg(); };
 $('#ivTwice').onchange = e => { ivCfg.twice = e.target.checked; store.set('ivCfg', ivCfg); };
 function setIMode(on){
